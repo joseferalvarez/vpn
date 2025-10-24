@@ -1,0 +1,87 @@
+---
+services:
+
+  # Cloudflared Zero Trust tunneling
+  cloudflared:
+    image: cloudflare/cloudflared:latest
+    restart: always
+    command: tunnel run
+    environment:
+      - TUNNEL_TOKEN=${CLOUDFLARE_TUNNEL_TOKEN}
+    networks:
+      vpn:
+        ipv4_address: 10.0.0.8
+  
+  # Cloudflared DDNS updater (for dynamic IPs)
+  cloudflare-ddns:
+    image: oznu/cloudflare-ddns:latest
+    container_name: cloudflare-ddns
+    restart: always
+    environment:
+      - API_KEY=${DDNS_API_KEY}
+      - ZONE=${DDNS_ZONE}
+      - SUBDOMAIN=${DDNS_SUBDOMAIN}
+
+  # Wireguard VPN with a web interface
+  wg-easy:
+    image: ghcr.io/wg-easy/wg-easy:latest
+    container_name: wg-easy
+    environment:
+      - WG_HOST=${WG_HOST}
+      - WG_PORT=51820
+      - WG_DEFAULT_DNS=10.0.0.3
+    ports:
+      - "51820:51820/udp"
+      - "51821:51821/tcp"
+    volumes:
+      - ./wgeasy:/etc/wireguard
+    cap_add:
+      - NET_ADMIN
+      - SYS_MODULE
+    sysctls:
+      - net.ipv4.ip_forward=1
+      - net.ipv4.conf.all.src_valid_mark=1
+      - net.ipv6.conf.all.disable_ipv6=0
+      - net.ipv6.conf.all.forwarding=1
+      - net.ipv6.conf.default.forwarding=1
+    restart: always
+    networks:
+      vpn:
+        ipv4_address: 10.0.0.2
+
+  # DNS filter
+  pihole:
+    image: pihole/pihole:latest
+    container_name: pihole
+    environment:
+      - TZ=${TZ}
+      - FTLCONF_webserver_api_password=${PIHOLE_PASS}
+      - FTLCONF_dns_upstreams=10.0.0.4#53;1.1.1.1#53;8.8.8.8#53
+    volumes:
+      - ./pihole/pihole:/etc/pihole
+      - ./pihole/dnsmasq.d:/etc/dnsmasq.d
+    ports:
+      - "5353:53/tcp"
+      - "5353:53/udp"
+      - "80:80"
+      - "443:443"
+    restart: always
+    networks:
+      vpn:
+        ipv4_address: 10.0.0.3
+  
+  # DNS Resolver
+  unbound:
+    image: mvance/unbound:latest
+    container_name: unbound
+    restart: always
+    networks:
+      vpn:
+        ipv4_address: 10.0.0.4
+
+networks:
+  vpn:
+    driver: bridge
+    ipam:
+      config:
+        - subnet: 10.0.0.0/24
